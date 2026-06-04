@@ -232,11 +232,16 @@ tr:hover td{background:#fafafa}
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Código</th><th>N°</th><th>Descripción</th><th>Categoría</th><th>Período</th><th>Ubicación</th><th>Estado</th><th>Acciones</th></tr></thead>
+            <thead><tr><th style="width:32px"><input type="checkbox" id="chk-all" onchange="toggleAllChk(this)" title="Seleccionar todas"></th><th>Código</th><th>N°</th><th>Descripción</th><th>Categoría</th><th>Período</th><th>Ubicación</th><th>Estado</th><th>Acciones</th></tr></thead>
             <tbody id="list-body"></tbody>
           </table>
         </div>
         <div id="list-empty" class="empty" style="display:none"><div class="icon">📭</div><p>Sin resultados</p></div>
+        <div id="multi-print-bar" style="display:none;margin-top:1rem;padding:.75rem 1rem;background:#eff6ff;border:1.5px solid var(--primary);border-radius:8px;display:none;align-items:center;gap:1rem;flex-wrap:wrap">
+          <span id="multi-count" style="font-size:.88rem;color:var(--primary);font-weight:600"></span>
+          <button class="btn btn-primary" onclick="openMultiPrint()">🖨️ Imprimir seleccionadas</button>
+          <button class="btn btn-outline" onclick="clearSelection()">✕ Limpiar selección</button>
+        </div>
       </div>
     </div>
 
@@ -544,6 +549,7 @@ function match(c,q){
 function rowHtml(c){
   const per=c.desde&&c.hasta?c.desde+' → '+c.hasta:c.desde||c.hasta||'-';
   return `<tr>
+    <td><input type="checkbox" class="row-chk" value="${c.id}" onchange="updateMultiBar()"></td>
     <td><code style="font-size:.8rem">${c.codigo||'-'}</code></td>
     <td class="td-num">${c.numero||'-'}</td>
     <td class="td-desc" title="${c.descripcion||''}">${c.descripcion||'-'}</td>
@@ -557,6 +563,30 @@ function rowHtml(c){
       <button class="btn btn-danger" style="padding:.25rem .5rem;font-size:.78rem" onclick="openDelete('${c.id}','${(c.codigo||c.numero||'').toString().replace(/'/g,'')}')">🗑️</button>
     </td>
   </tr>`;
+}
+function getSelectedIds(){return [...document.querySelectorAll('.row-chk:checked')].map(x=>x.value);}
+function updateMultiBar(){
+  const ids=getSelectedIds();
+  const bar=document.getElementById('multi-print-bar');
+  if(ids.length>0){bar.style.display='flex';document.getElementById('multi-count').textContent=ids.length+' caja(s) seleccionada(s)';}
+  else{bar.style.display='none';}
+}
+function toggleAllChk(chk){document.querySelectorAll('.row-chk').forEach(x=>x.checked=chk.checked);updateMultiBar();}
+function clearSelection(){
+  document.querySelectorAll('.row-chk').forEach(x=>x.checked=false);
+  const ca=document.getElementById('chk-all');if(ca)ca.checked=false;
+  updateMultiBar();
+}
+function openMultiPrint(){
+  const ids=getSelectedIds();
+  if(!ids.length){toast('Seleccioná al menos una caja','error');return;}
+  document.getElementById('print-id').value='MULTI:'+ids.join(',');
+  document.getElementById('prev-num').textContent=ids.length+' cajas';
+  document.getElementById('prev-cod').textContent=ids.length+' etiquetas distintas';
+  document.getElementById('prev-desc').textContent='Una etiqueta por caja';
+  document.getElementById('prev-cat').textContent='';
+  updatePreview();
+  openModal('print-modal');
 }
 function estadoBadge(e){
   const m={Activa:'badge-green',Archivada:'badge-gray',Prestada:'badge-yellow',Eliminada:'badge-gray'};
@@ -625,8 +655,12 @@ function updatePreview(){
 }
 
 function doPrint(){
-  const id=document.getElementById('print-id').value;
-  const c=cajas.find(x=>x.id===id);if(!c)return;
+  const rawId=document.getElementById('print-id').value;
+  const isMulti=rawId.startsWith('MULTI:');
+  const ids=isMulti?rawId.replace('MULTI:','').split(','):[rawId];
+  const cajasToprint=ids.map(id=>cajas.find(x=>x.id===id)).filter(Boolean);
+  if(!cajasToprint.length)return;
+  const c=cajasToprint[0]; // para compatibilidad
   const copies=parseInt(document.getElementById('po-copias').value);
   const orient=document.getElementById('po-orient').value;
   const fuente=document.getElementById('po-fuente').value;
@@ -643,37 +677,40 @@ function doPrint(){
   if(!styleEl){styleEl=document.createElement('style');styleEl.id='dyn-print-style';document.head.appendChild(styleEl);}
   styleEl.textContent=`@media print{@page{size:${hoja} ${orient};margin:8mm} .print-etiqueta{font-family:${fuente};font-size:${sz}%}}`;
 
+  // Construir lista de etiquetas: si es una sola caja, se repite 'copies' veces; si son múltiples, una por caja
+  const etiqList=isMulti ? cajasToprint : Array(copies).fill(c);
+
   const area=document.getElementById('print-area');
   area.innerHTML='';
-  for(let i=0;i<copies;i++){
-    const per=(showPer&&c.desde&&c.hasta)?c.desde+' → '+c.hasta:(showPer&&c.desde?c.desde:'');
+  etiqList.forEach((caja,i)=>{
+    const per=(showPer&&caja.desde&&caja.hasta)?caja.desde+' → '+caja.hasta:(showPer&&caja.desde?caja.desde:'');
     const div=document.createElement('div');
     div.style.cssText='width:100mm;min-height:60mm;break-inside:avoid';
     div.innerHTML=`<div class="print-etiqueta" style="font-family:${fuente}">
       <div class="pe-emp">ARCHIVO DOCUMENTAL — FADENTIX S.A.</div>
-      <div class="pe-num">N° ${String(c.numero||'').padStart(4,'0')}</div>
-      <div class="pe-cod">${c.codigo||''}</div>
-      <div class="pe-desc">${c.descripcion||''}</div>
-      ${showCat&&c.categoria?`<div class="pe-cat">${c.categoria}</div>`:''}
+      <div class="pe-num">N° ${String(caja.numero||'').padStart(4,'0')}</div>
+      <div class="pe-cod">${caja.codigo||''}</div>
+      <div class="pe-desc">${caja.descripcion||''}</div>
+      ${showCat&&caja.categoria?`<div class="pe-cat">${caja.categoria}</div>`:''}
       <div class="pe-codigos">
         ${showBC?`<svg id="pbc${i}"></svg>`:''}
         ${showQR?`<div class="pe-qr-wrap"><div id="pqr${i}"></div><div class="pe-qr-label">Escanear con celular</div></div>`:''}
       </div>
       <div class="pe-meta">
         <span>${per}</span>
-        <span>${showUbi&&c.ubicacion?c.ubicacion:''}</span>
+        <span>${showUbi&&caja.ubicacion?caja.ubicacion:''}</span>
       </div>
-      ${showNot&&c.notas?`<div class="pe-notas">📝 ${c.notas}</div>`:''}
+      ${showNot&&caja.notas?`<div class="pe-notas">📝 ${caja.notas}</div>`:''}
     </div>`;
     area.appendChild(div);
-  }
+  });
   setTimeout(()=>{
-    for(let i=0;i<copies;i++){
+    etiqList.forEach((caja,i)=>{
       const bc=document.getElementById('pbc'+i);
       const qr=document.getElementById('pqr'+i);
-      if(bc){try{JsBarcode(bc,c.codigo||String(c.numero),{format:'CODE128',width:1.6,height:42,displayValue:true,fontSize:10,margin:2});}catch(e){}}
-      if(qr){qr.innerHTML='';try{new QRCode(qr,{text:`${c.codigo||c.numero}|${c.descripcion}|${c.categoria||''}|${c.ubicacion||''}`,width:70,height:70,correctLevel:QRCode.CorrectLevel.M});}catch(e){}}
-    }
+      if(bc){try{JsBarcode(bc,caja.codigo||String(caja.numero),{format:'CODE128',width:1.6,height:42,displayValue:true,fontSize:10,margin:2});}catch(e){}}
+      if(qr){qr.innerHTML='';try{new QRCode(qr,{text:`${caja.codigo||caja.numero}|${caja.descripcion}|${caja.categoria||''}|${caja.ubicacion||''}`,width:70,height:70,correctLevel:QRCode.CorrectLevel.M});}catch(e){}}
+    });
     closeModal('print-modal');
     setTimeout(()=>window.print(),350);
   },120);
