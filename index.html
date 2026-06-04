@@ -691,7 +691,7 @@ function doPrint(){
   };
   const {w,h}=sizeMap[size]||sizeMap['10x6'];
 
-  const fontScale={normal:'',grande':'font-size:115%','pequeno':'font-size:87%'}[fontSz]||'';
+  const fontScale={normal:'','grande':'font-size:115%','pequeno':'font-size:87%'}[fontSz]||'';
 
   const area=document.getElementById('print-area');
   area.innerHTML='';
